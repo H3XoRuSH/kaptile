@@ -70,25 +70,28 @@
   })
   let drag: { x: number; y: number; id: number } | undefined
   function down(e: PointerEvent & { currentTarget: HTMLElement }) {
-    if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return
+    if (!e.isPrimary || e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY }
   }
-  function up(e: PointerEvent) {
+  function swipe(e: PointerEvent, end = false) {
     if (!drag || drag.id !== e.pointerId) return
     const x = e.clientX - drag.x,
       y = e.clientY - drag.y
-    drag = undefined
-    if (Math.max(Math.abs(x), Math.abs(y)) < 18) return
-    step(
-      Math.abs(x) > Math.abs(y)
-        ? x > 0
-          ? 'right'
-          : 'left'
-        : y > 0
-          ? 'down'
-          : 'up',
-    )
+    if (Math.max(Math.abs(x), Math.abs(y)) >= 24) {
+      drag = undefined
+      step(
+        Math.abs(x) > Math.abs(y)
+          ? x > 0
+            ? 'right'
+            : 'left'
+          : y > 0
+            ? 'down'
+            : 'up',
+      )
+    } else if (end) {
+      drag = undefined
+    }
   }
 </script>
 
@@ -99,7 +102,8 @@
     state.remaining.length +
     ' loose tiles remaining'}
   onpointerdown={down}
-  onpointerup={up}
+  onpointermove={(e) => swipe(e)}
+  onpointerup={(e) => swipe(e, true)}
   onpointercancel={() => (drag = undefined)}
 >
   <div

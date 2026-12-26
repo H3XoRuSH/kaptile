@@ -158,6 +158,12 @@ dialog[aria-label='Help'] p {
 dialog [aria-live]:not(:empty) {
   margin-top: 12px;
 }
+.notice {
+  margin: -6px 0 10px;
+  text-align: center;
+  color: var(--lime);
+  font-size: 19px;
+}
 .hint {
   min-height: 2lh;
   align-content: center;
@@ -402,8 +408,13 @@ dialog {
   padding: clamp(14px, 5vw, 24px);
   width: min(92vw, 400px);
 }
+dialog:modal {
+  overscroll-behavior: contain;
+}
 dialog::backdrop {
   background: #090a0dc4;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 dialog button {
   margin: 12px auto 0;
@@ -498,6 +509,8 @@ dialog p {
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
+  }
+  *:not([data-hold-progress]) {
     transition: none !important;
   }
 }

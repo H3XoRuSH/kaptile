@@ -21,7 +21,7 @@ export function lessonHint(level: Level, state: State) {
       shift === 2 * width - 1 &&
       cluster.includes(head + width)
     )
-      return 'Down slides the eyes. Down again moves the L.'
+      return 'Down slides the eyes. Down again moves the shape.'
     if (shift === -1 && cluster.includes(head - 1))
       return 'Left slides the eyes. Left again moves the shape.'
     return 'Fit the whole shape inside the dashed outline.'
@@ -29,11 +29,13 @@ export function lessonHint(level: Level, state: State) {
   if (level.id === '2' && !state.moves)
     return 'Move right. Watch which + the eyes collect.'
   if (level.id === '3' && !state.moves)
-    return 'Build an L. Start by approaching the top + from the left.'
+    return 'Build the corner shape. Start by approaching the top + from the left.'
   if (
     cluster.includes(head + 1) &&
     remaining.some((c) => c === head + 2 || c === head + 1 + width)
   )
-    return 'Move right to slide the eyes onto the next green tile.'
+    return level.id === '2'
+      ? 'Only the eyes collect +. Move right to slide the eyes over.'
+      : 'Move right to slide the eyes onto the next tile.'
   return 'Bring the eyes beside a + to collect it.'
 }

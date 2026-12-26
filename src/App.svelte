@@ -35,6 +35,7 @@
   } from './lib/daily'
   import Board, { absorption, type Absorption } from './Board.svelte'
   import ByGab from './ByGab.svelte'
+  import HoldButton from './HoldButton.svelte'
 
   const touch = new MediaQuery('(pointer: coarse), (hover: none)')
 
@@ -61,6 +62,8 @@
     return [initial(level)]
   }
   let history = $state.raw<readonly State[]>(newBoard())
+  let preRestart = $state.raw<readonly State[] | null>(null)
+  let notice = $state('')
   let current = $derived(history[history.length - 1])
   let finished = $derived(won(level, current))
   let busy = $state(false)
@@ -69,6 +72,7 @@
   let resetting = $state(false)
   let joining = $state<Absorption | null>(null)
   let hintState = $derived(joining ? history[history.length - 2] : current)
+  let queue: Direction[] = []
   let snapTimer: number
   let timer: number
   let modal: HTMLDialogElement
@@ -100,7 +104,6 @@
   function step(d: Direction) {
     if (
       rollover() ||
-      busy ||
       finished ||
       welcome.open ||
       modal.open ||
@@ -108,22 +111,33 @@
       sharing.open
     )
       return
+    if (busy) {
+      if (queue.length < 2) queue.push(d)
+      return
+    }
     clearTimeout(timer)
     resetting = false
+    notice = ''
     const result = move(level, current, d)
     const indirect = current.cluster.includes(result.state.head)
-    if (result.moved) history = [...history, result.state]
-    else bump = d
+    if (result.moved) {
+      preRestart = null
+      history = [...history, result.state]
+    } else {
+      bump = d
+      queue.length = 0
+    }
     busy = true
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    let delay = reduced ? 0 : 145
+    let delay = reduced ? 0 : result.won ? 360 : 145
     if (!reduced && result.attached.length) {
       joining = indirect ? absorption.indirect : absorption.direct
       const snapAt = joining.delay + joining.duration
       snapTimer = window.setTimeout(() => (joining = null), snapAt)
-      delay = snapAt + 120
+      delay = snapAt + (result.won ? 220 : 120)
     }
     if (result.won) {
+      queue.length = 0
       const updated = lesson
         ? {
             ...progress,
@@ -135,21 +149,29 @@
     timer = window.setTimeout(() => {
       busy = false
       bump = undefined
-      if (result.won) victory.showModal()
+      if (result.won) {
+        victory.showModal()
+        return
+      }
+      const next = queue.shift()
+      if (next) step(next)
     }, delay)
   }
   function reset(action: 'restart' | 'undo' | 'load', resume?: readonly State[]) {
     clearTimeout(timer)
     clearTimeout(snapTimer)
+    queue.length = 0
     joining = null
     bump = undefined
     busy = false
+    notice = ''
     sharing.close()
     victory.close()
     modal.close()
     game.focus({ preventScroll: true })
     if (action === 'restart') {
       if (!current.moves) return
+      preRestart = history
       resetting = true
       history = newBoard()
       timer = window.setTimeout(() => (resetting = false), 220)
@@ -157,7 +179,18 @@
     }
     resetting = false
     generation++
-    history = action === 'undo' ? undo(history) : (resume ?? newBoard())
+    if (action === 'undo') {
+      if (history.length > 1) {
+        preRestart = null
+        history = undo(history)
+      } else if (preRestart) {
+        history = preRestart
+        preRestart = null
+      }
+      return
+    }
+    preRestart = null
+    history = resume ?? newBoard()
   }
   function park() {
     if (!lesson) parked[tier] = finished ? undefined : history
@@ -181,6 +214,17 @@
     lesson = n
     reset('load')
   }
+  function skipTutorial() {
+    welcome.close()
+    const updated = { ...progress, tutorialCompleted: 3, seenTutorial: true }
+    progress = sample ? updated : save(updated)
+    play(tier)
+  }
+  function openHelp() {
+    if (busy && finished) return
+    queue.length = 0
+    modal.showModal()
+  }
   function rollover() {
     if (sample) return false
     const date = today()
@@ -190,9 +234,38 @@
     if (lesson) return false
     tier = firstTier(date)
     reset('load')
+    notice = 'New daily puzzles are live!'
     return true
   }
   onMount(() => {
+    const cleanups: (() => void)[] = []
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent, dialog: HTMLDialogElement) => {
+        const r = dialog.getBoundingClientRect()
+        return (
+          e.clientX < r.left ||
+          e.clientX > r.right ||
+          e.clientY < r.top ||
+          e.clientY > r.bottom
+        )
+      }
+      for (const dialog of [welcome, modal, victory, sharing]) {
+        let pressedOutside = false
+        const onDown = (e: PointerEvent) => {
+          pressedOutside = outside(e, dialog)
+        }
+        const onUp = (e: PointerEvent) => {
+          if (pressedOutside && outside(e, dialog)) dialog.close()
+          pressedOutside = false
+        }
+        dialog.addEventListener('pointerdown', onDown)
+        dialog.addEventListener('pointerup', onUp)
+        cleanups.push(() => {
+          dialog.removeEventListener('pointerdown', onDown)
+          dialog.removeEventListener('pointerup', onUp)
+        })
+      }
+    }
     let midnight: number
     function sync() {
       clearTimeout(midnight)
@@ -206,7 +279,7 @@
     function update(e: StorageEvent) {
       if (e.key === storageKey) progress = merge(progress, restore(e.newValue))
     }
-    if (sample) return
+    if (sample) return () => cleanups.forEach((fn) => fn())
     sync()
     introduce()
     document.addEventListener('visibilitychange', sync)
@@ -216,6 +289,8 @@
       clearTimeout(midnight)
       clearTimeout(timer)
       clearTimeout(snapTimer)
+      clearTimeout(copyTimer)
+      cleanups.forEach((fn) => fn())
       document.removeEventListener('visibilitychange', sync)
       window.removeEventListener('focus', sync)
       window.removeEventListener('storage', update)
@@ -225,13 +300,17 @@
   let sharing: HTMLDialogElement
   let copyArea: HTMLTextAreaElement
   let copied = $state('')
+  let copyTimer: number
   function share() {
-    if (sample || rollover()) return
+    if (sample || (busy && finished) || rollover()) return
+    queue.length = 0
+    clearTimeout(copyTimer)
     copied = ''
     sharing.showModal()
   }
   async function copy() {
     if (rollover()) return
+    clearTimeout(copyTimer)
     try {
       await navigator.clipboard.writeText(shareText(day, results))
       copied = 'Copied!'
@@ -240,6 +319,7 @@
       copyArea.select()
       copied = 'Select Copy on your device.'
     }
+    copyTimer = window.setTimeout(() => (copied = ''), 2500)
   }
   function keyboard(e: KeyboardEvent) {
     if (
@@ -247,6 +327,7 @@
       sharing.open ||
       modal.open ||
       victory.open ||
+      document.querySelector('dialog[open]') ||
       e.altKey ||
       e.shiftKey ||
       !(e.target instanceof HTMLElement) ||
@@ -257,10 +338,11 @@
       return
     const k = e.key.toLowerCase()
     if ((e.metaKey || e.ctrlKey) && k !== 'z') return
-    if (!Object.hasOwn(keys, k) && k !== 'z' && k !== 'r') return
+    if (!Object.hasOwn(keys, k) && k !== 'z' && k !== 'r' && k !== 'backspace')
+      return
     e.preventDefault()
     if (e.repeat) return
-    if (k === 'z') reset('undo')
+    if (k === 'z' || k === 'backspace') reset('undo')
     else if (k === 'r') reset('restart')
     else step(keys[k])
   }
@@ -281,17 +363,12 @@
           aria-label="Share results"
           title="Share results"
           onclick={share}
-          disabled={busy || (!results.easy && !results.hard)}
+          disabled={!results.easy && !results.hard}
         >
           {@render icon('share')}
         </button>
       {/if}
-      <button
-        aria-label="Help"
-        title="Help"
-        disabled={busy}
-        onclick={() => modal.showModal()}
-      >
+      <button aria-label="Help" title="Help" onclick={openHelp}>
         {@render icon('help')}
       </button>
     </nav>
@@ -300,10 +377,16 @@
     <div class="status">
       <span>
         Tutorial {lesson}/3
-      </span>{#if progress.tutorialCompleted === 3}<button
+      </span>{#if finished}<button
+          onclick={() => (lesson < 3 ? tutorial(lesson + 1) : play(tier))}
+        >
+          {lesson < 3 ? 'Next lesson' : 'Daily puzzles'} {@render icon('next')}
+        </button>{:else if progress.tutorialCompleted === 3}<button
           onclick={() => play(tier)}
         >
           Daily puzzles {@render icon('next')}
+        </button>{:else}<button onclick={skipTutorial}>
+          Skip {@render icon('next')}
         </button>{/if}
     </div>
     <p class="hint" aria-live="polite">
@@ -343,6 +426,7 @@
         </button>
       {/each}
     </section>
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
   {/if}
   {#key generation}
     <Board {level} {history} {step} {bump} {joining} {resetting} />
@@ -353,30 +437,45 @@
       {current.moves === 1 ? 'move' : 'moves'}
     </output>
     <button
-      disabled={!current.moves}
+      disabled={!current.moves && !preRestart}
       onclick={() => reset('undo')}
-      title={touch.current ? 'Undo' : 'Undo (Z)'}
+      title={touch.current ? 'Undo' : 'Undo (Z / Backspace)'}
     >
       {@render icon('undo')}Undo
     </button>
-    <button
+    <HoldButton
+      label="Restart"
+      holdingLabel="Hold…"
+      accessibleLabel="Restart puzzle"
+      dialogTitle="Restart puzzle?"
+      dialogBody="Your current moves will be cleared. You can still undo once."
+      confirmButtonLabel="Restart"
       disabled={!current.moves}
-      onclick={() => reset('restart')}
-      title={touch.current ? 'Restart' : 'Restart (R)'}
+      title={touch.current ? 'Hold to restart' : 'Hold to restart (R)'}
+      onconfirm={() => reset('restart')}
     >
-      {@render icon('restart')}Restart
-    </button>
+      {#snippet glyph()}
+        {@render icon('restart')}
+      {/snippet}
+    </HoldButton>
   </section>
   <footer><ByGab /></footer>
 </main>
-<dialog class="welcome" bind:this={welcome} aria-labelledby="greeting">
+<dialog
+  class="welcome"
+  bind:this={welcome}
+  aria-labelledby="greeting"
+  {...({ closedby: 'any' } as Record<string, string>)}
+>
   <h2 id="greeting">
     {lesson ? 'Welcome to Kaptile!' : 'Welcome to your first daily game!'}
   </h2>
   {#if lesson}
     <p>
-      Only the tile with eyes can collect + tiles. Try three short puzzles to
-      learn how to move the eyes and steer your shape.
+      Collect sticky tiles to build your shape, then fit it into the outline.
+    </p>
+    <p>
+      Three short puzzles will show you how.
     </p>
   {:else}
     <p>
@@ -391,8 +490,15 @@
     {lesson ? 'Start tutorial' : 'Play ' + names[tier]}
     {@render icon('next')}
   </button>
+  {#if lesson}
+    <button onclick={skipTutorial}>Skip tutorial</button>
+  {/if}
 </dialog>
-<dialog bind:this={modal} aria-label="Help">
+<dialog
+  bind:this={modal}
+  aria-label="Help"
+  {...({ closedby: 'any' } as Record<string, string>)}
+>
   <header>
     <h2>How to play</h2>
     <button aria-label="Close help" onclick={() => modal.close()}>
@@ -400,19 +506,21 @@
     </button>
   </header>
   <p>
-    {touch.current ? 'Swipe to move.' : 'Move with arrows or WASD.'}
-    {#if !touch.current}Z to undo, R to restart.{/if}
+    {touch.current
+      ? 'Swipe on the board to move.'
+      : 'Move with arrow keys or WASD. Z or Backspace to undo, R to restart.'}
   </p>
   <p>
-    Move toward a green tile to slide the eyes. Move toward empty space to
+    Move toward a connected tile to slide the eyes. Move toward empty space to
     shift the whole shape.
   </p>
   <p>
-    Only the eyes collect adjacent + tiles. Collect them all and match the
-    outline.
+    Only the eyes collect adjacent + tiles. Collect them all and fit your shape
+    into the outline.
   </p>
   <p>
-    Solve both before midnight in Manila to extend your streak.
+    Match the optimal move count for ★. Replays keep your best score. Solve both
+    before midnight in Manila to extend your streak.
   </p>
   <button class="primary" onclick={() => tutorial(1)}>Replay tutorial</button>
   {#if lesson && progress.tutorialCompleted === 3}
@@ -422,16 +530,18 @@
 <dialog
   bind:this={victory}
   aria-labelledby="success"
-  oncancel={(e) => {
-    e.preventDefault()
-    reset('undo')
-  }}
+  {...({ closedby: 'any' } as Record<string, string>)}
 >
-  <h2 id="success">
-    {lesson
-      ? 'Tutorial ' + lesson + ' complete'
-      : medal(current.moves, level.par) + ' ' + names[tier] + ' complete'}
-  </h2>
+  <header>
+    <h2 id="success">
+      {lesson
+        ? 'Tutorial ' + lesson + ' complete'
+        : medal(current.moves, level.par) + ' ' + names[tier] + ' complete'}
+    </h2>
+    <button aria-label="Close" onclick={() => victory.close()}>
+      {@render icon('close')}
+    </button>
+  </header>
   <p>{current.moves} moves · Optimal {level.par}</p>
   {#if lesson}
     <button
@@ -459,7 +569,15 @@
   {/if}
   <button onclick={() => reset('restart')}>{@render icon('restart')}Play again</button>
 </dialog>
-<dialog bind:this={sharing} aria-label="Share results">
+<dialog
+  bind:this={sharing}
+  aria-label="Share results"
+  onclose={() => {
+    clearTimeout(copyTimer)
+    copied = ''
+  }}
+  {...({ closedby: 'any' } as Record<string, string>)}
+>
   <header>
     <h2>Share results</h2>
     <button aria-label="Close results" onclick={() => sharing.close()}>
@@ -473,6 +591,7 @@
     bind:this={copyArea}
     value={shareText(day, results)}
     onclick={() => copyArea.select()}></textarea>
-  <button class="primary" onclick={copy}>Copy results</button>
-  <div aria-live="polite">{copied}</div>
+  <button class="primary" onclick={copy} aria-live="polite">
+    {copied || 'Copy results'}
+  </button>
 </dialog>
