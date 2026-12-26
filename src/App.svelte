@@ -274,7 +274,7 @@
 {/snippet}
 <main bind:this={game} tabindex="-1">
   <header>
-    <h1><img alt="Kaptile" src="/kaptile.svg" /></h1>
+    <h1><img alt="Kaptile" src={`${import.meta.env.BASE_URL}kaptile.svg`} /></h1>
     <nav aria-label="Game menu">
       {#if !lesson && !sample}
         <button
