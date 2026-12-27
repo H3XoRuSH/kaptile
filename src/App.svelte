@@ -67,12 +67,14 @@
   let current = $derived(history[history.length - 1])
   let finished = $derived(won(level, current))
   let busy = $state(false)
-  let bump = $state<Direction>()
+  let bump = $state<{ dir: Direction; id: number }>()
   let generation = $state(0)
   let resetting = $state(false)
   let joining = $state<Absorption | null>(null)
   let hintState = $derived(joining ? history[history.length - 2] : current)
   let queue: Direction[] = []
+  let bumpId = 0
+  let bumpTimer: number
   let snapTimer: number
   let timer: number
   let modal: HTMLDialogElement
@@ -119,16 +121,24 @@
     resetting = false
     notice = ''
     const result = move(level, current, d)
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
     const indirect = current.cluster.includes(result.state.head)
     if (result.moved) {
       preRestart = null
+      clearTimeout(bumpTimer)
+      bump = undefined
       history = [...history, result.state]
     } else {
-      bump = d
+      clearTimeout(bumpTimer)
       queue.length = 0
+      bump = { dir: d, id: ++bumpId }
+      bumpTimer = window.setTimeout(
+        () => (bump = undefined),
+        reduced ? 180 : 320,
+      )
+      return
     }
     busy = true
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
     let delay = reduced ? 0 : result.won ? 360 : 145
     if (!reduced && result.attached.length) {
       joining = indirect ? absorption.indirect : absorption.direct
@@ -148,7 +158,6 @@
     }
     timer = window.setTimeout(() => {
       busy = false
-      bump = undefined
       if (result.won) {
         victory.showModal()
         return
@@ -160,6 +169,7 @@
   function reset(action: 'restart' | 'undo' | 'load', resume?: readonly State[]) {
     clearTimeout(timer)
     clearTimeout(snapTimer)
+    clearTimeout(bumpTimer)
     queue.length = 0
     joining = null
     bump = undefined
@@ -289,6 +299,7 @@
       clearTimeout(midnight)
       clearTimeout(timer)
       clearTimeout(snapTimer)
+      clearTimeout(bumpTimer)
       clearTimeout(copyTimer)
       cleanups.forEach((fn) => fn())
       document.removeEventListener('visibilitychange', sync)

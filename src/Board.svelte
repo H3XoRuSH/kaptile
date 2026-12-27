@@ -22,7 +22,7 @@
     step: (d: Direction) => void
     joining: Absorption | null
     resetting: boolean
-    bump?: Direction
+    bump?: { dir: Direction; id: number }
   } = $props()
   let state = $derived(history[history.length - 1])
   // Hold the old perimeter during translation, then reveal the joined shape.
@@ -51,7 +51,21 @@
       }
     })
   })
-  let nudge = $derived(bump ? vectors[bump] : [0, 0])
+  let nudge = $derived(bump ? vectors[bump.dir] : [0, 0])
+  let board: HTMLDivElement | undefined
+  $effect(() => {
+    if (!bump || !board) return
+    for (const anim of board.getAnimations({ subtree: true })) {
+      if (
+        anim instanceof CSSAnimation &&
+        (anim.animationName === 'push-body' ||
+          anim.animationName === 'push-face')
+      ) {
+        anim.currentTime = 0
+        anim.play()
+      }
+    }
+  })
   // A tile's original cell identifies it through every translation.
   let tiles = $derived.by(() => {
     const ids = [level.start]
@@ -107,13 +121,14 @@
   onpointercancel={() => (drag = undefined)}
 >
   <div
+    bind:this={board}
     class="board"
     style:--absorb-delay={joining && joining.delay + 'ms'}
     style:--absorb-duration={joining && joining.duration + 'ms'}
     style:--w={w}
     style:--h={level.height}
-    style:--dx={nudge[0] * 4 + 'px'}
-    style:--dy={nudge[1] * 4 + 'px'}
+    style:--nx={nudge[0]}
+    style:--ny={nudge[1]}
   >
     {#each Array(w * level.height) as _, i}
       <div class={['floor', { wall: level.walls.includes(i) }]}></div>
@@ -177,8 +192,15 @@
         100 * Math.floor(state.head / w) +
         '%)'}
     >
-      <svg class={{ bump }} viewBox="0 0 100 100" aria-hidden="true">
-        <path class="eyes" d="M39 42v16M61 42v16" />
+      <svg
+        class={{ bump: Boolean(bump) }}
+        viewBox="0 0 100 100"
+        aria-hidden="true"
+      >
+        <path
+          class="eyes"
+          d={bump ? 'M33 43l10 7-10 7M67 43l-10 7 10 7' : 'M39 42v16M61 42v16'}
+        />
       </svg>
     </div>
   </div>
