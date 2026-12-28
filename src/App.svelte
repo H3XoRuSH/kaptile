@@ -511,7 +511,8 @@
   {...({ closedby: 'any' } as Record<string, string>)}
 >
   <header>
-    <h2>How to play</h2>
+    <!-- svelte-ignore a11y_autofocus -->
+    <h2 tabindex="-1" autofocus>How to play</h2>
     <button aria-label="Close help" onclick={() => modal.close()}>
       {@render icon('close')}
     </button>
@@ -544,7 +545,8 @@
   {...({ closedby: 'any' } as Record<string, string>)}
 >
   <header>
-    <h2 id="success">
+    <!-- svelte-ignore a11y_autofocus -->
+    <h2 id="success" tabindex="-1" autofocus>
       {lesson
         ? 'Tutorial ' + lesson + ' complete'
         : medal(current.moves, level.par) + ' ' + names[tier] + ' complete'}
@@ -590,7 +592,8 @@
   {...({ closedby: 'any' } as Record<string, string>)}
 >
   <header>
-    <h2>Share results</h2>
+    <!-- svelte-ignore a11y_autofocus -->
+    <h2 tabindex="-1" autofocus>Share results</h2>
     <button aria-label="Close results" onclick={() => sharing.close()}>
       {@render icon('close')}
     </button>

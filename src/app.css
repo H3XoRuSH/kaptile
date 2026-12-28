@@ -476,6 +476,9 @@ dialog {
   padding: clamp(14px, 5vw, 24px);
   width: min(92vw, 400px);
 }
+dialog h2:focus {
+  outline: none;
+}
 dialog:modal {
   overscroll-behavior: contain;
 }
